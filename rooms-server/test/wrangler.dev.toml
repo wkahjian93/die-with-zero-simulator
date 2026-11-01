@@ -1,0 +1,12 @@
+# Local testing only.
+name = "dwz-rooms-dev"
+main = "dev-owner.js"
+compatibility_date = "2026-08-01"
+rules = [{ type = "Text", globs = ["**/*.html"], fallthrough = true }]
+
+[durable_objects]
+bindings = [{ name = "WORKSHOP", class_name = "Workshop" }]
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Workshop"]

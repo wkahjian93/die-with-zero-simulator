@@ -6,7 +6,7 @@ const fs = require('fs');
 const path = require('path');
 
 const app = process.argv[2] === 'docs';
-const root = app ? path.join(__dirname, 'docs') : __dirname;
+const root = app ? path.join(__dirname, process.argv[3] || 'docs') : __dirname;
 const port = app ? 5187 : 5186;
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.png': 'image/png', '.jpg': 'image/jpeg', '.webmanifest': 'application/manifest+json' };
 

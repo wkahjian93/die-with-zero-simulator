@@ -115,7 +115,7 @@ document.addEventListener('click',async e=>{
 });
 $('endBtn').onclick=async()=>{
   const n=last?last.rooms.filter(r=>LIVE.includes(r.status)).length:0;
-  if(await confirmBox(`End the workshop now? All ${n} active rooms stop immediately and every student is locked out. This cannot be undone.`,'End Workshop'))post('/api/workshop/end');
+  if(await confirmBox(`End the workshop now? ${n===1?'The 1 active room stops':`All ${n} active rooms stop`} immediately and every student is locked out. This cannot be undone.`,'End Workshop'))post('/api/workshop/end');
 };
 load();setInterval(load,4000);
 </script></body></html>
