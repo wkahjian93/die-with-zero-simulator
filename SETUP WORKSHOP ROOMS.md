@@ -1,17 +1,14 @@
 # Workshop rooms: one-time setup
 
-The rooms are built and tested on this computer, but they aren't live yet. Going live needs a free Cloudflare account, which only you can create. The QR code link stays the same.
+The workshop rooms are live on the same QR code link.
 
-## Status (1 Nov 2026)
+## Status
 
-Steps 1 to 3 are done. The servers are live but the QR link isn't connected yet.
+Live since 1 Nov 2026. The QR link now opens the workshop rooms.
 
-| Item | Address |
-| --- | --- |
-| Owner Dashboard | https://dwz-owner.dwz-rooms-server.workers.dev |
-| Rehearsal copy (temporary) | https://dwz-rehearsal.dwz-rooms-server.workers.dev |
+Owner Dashboard: https://dwz-owner.dwz-rooms-server.workers.dev
 
-Owner login stays valid for 24 hours, then asks for a new code. Before going live, remove the rehearsal copy and its address from `ALLOWED_ORIGINS` in `rooms-server/wrangler.toml`.
+Owner login stays valid for 24 hours, then asks for a new code.
 
 ## What you do
 

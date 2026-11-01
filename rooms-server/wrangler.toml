@@ -4,7 +4,7 @@ main = "src/public.js"
 compatibility_date = "2026-08-01"
 
 [vars]
-ALLOWED_ORIGINS = "https://wkahjian93.github.io,https://dwz-rehearsal.dwz-rooms-server.workers.dev"
+ALLOWED_ORIGINS = "https://wkahjian93.github.io"
 
 [durable_objects]
 bindings = [{ name = "WORKSHOP", class_name = "Workshop" }]
