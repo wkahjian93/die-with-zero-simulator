@@ -1,0 +1,14 @@
+# Student-facing API. Holds the Workshop Durable Object.
+name = "dwz-rooms"
+main = "src/public.js"
+compatibility_date = "2026-08-01"
+
+[vars]
+ALLOWED_ORIGINS = "https://wkahjian93.github.io"
+
+[durable_objects]
+bindings = [{ name = "WORKSHOP", class_name = "Workshop" }]
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Workshop"]

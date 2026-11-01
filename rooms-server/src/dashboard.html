@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Owner Dashboard</title>
+<style>
+:root{--bg:#AFD8F4;--surface:#fff;--sunk:#DDEEFA;--ink:#111;--muted:#33414F;--line:#93C6E8;--blue:#1C56C4;--banana:#FFE135;--good:#167A3F;--bad:#C42647;color-scheme:light}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;font-size:16px;line-height:1.4}
+.wrap{max-width:720px;margin:0 auto;padding:16px max(16px,env(safe-area-inset-right)) 96px max(16px,env(safe-area-inset-left));display:flex;flex-direction:column;gap:12px}
+h1{font-size:1.3rem;margin:0}
+h2{font-size:.8rem;letter-spacing:.08em;text-transform:uppercase;margin:12px 0 0;color:var(--muted)}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;gap:8px}
+.card.wait{border:3px solid var(--blue);background:#FFF6B5}
+.top{display:flex;justify-content:space-between;gap:8px;align-items:flex-start}
+.name{font-weight:700;font-size:1.05rem;overflow-wrap:anywhere}
+.meta{font-size:.87rem;color:var(--muted);overflow-wrap:anywhere}
+.tag{font-size:.75rem;font-weight:700;padding:3px 9px;border-radius:999px;background:var(--sunk);white-space:nowrap}
+.tag.awaiting_owner{background:var(--banana)}.tag.approved,.tag.playing,.tag.completed{background:var(--good);color:#fff}
+.tag.rejected,.tag.revoked,.tag.ended,.tag.abandoned{background:var(--bad);color:#fff}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.stat{background:var(--surface);border-radius:12px;padding:8px 10px;border:1px solid var(--line)}
+.stat b{display:block;font-size:1.4rem;font-variant-numeric:tabular-nums}
+.stat span{font-size:.75rem;color:var(--muted)}
+.btns{display:flex;gap:8px;flex-wrap:wrap}
+button{font:inherit;font-weight:700;border-radius:10px;border:2px solid var(--ink);padding:10px 14px;min-height:46px;cursor:pointer;background:#fff;color:var(--ink)}
+button:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+button:disabled{opacity:.5;cursor:default}
+.ok{background:var(--blue);border-color:var(--blue);color:#fff;flex:1}
+.no{flex:1}
+.danger{background:var(--bad);border-color:var(--bad);color:#fff}
+.open{background:var(--banana);width:100%}
+.end{position:fixed;left:0;right:0;bottom:0;background:var(--surface);border-top:1px solid var(--line);padding:10px max(16px,env(safe-area-inset-right)) max(10px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left))}
+.end button{width:100%;max-width:688px;display:block;margin:0 auto}
+.empty{text-align:center;color:var(--muted);padding:18px 8px}
+.err{background:#FDE3E8;color:var(--bad);border-radius:10px;padding:10px 12px;font-size:.9rem}
+.err:empty{display:none}
+dialog{border:3px solid var(--ink);border-radius:16px;padding:16px;max-width:min(92vw,420px)}
+dialog::backdrop{background:rgb(0 0 0 / .45)}
+dialog p{margin:0 0 12px}
+dialog .btns button{flex:1}
+</style></head>
+<body><div class="wrap">
+  <h1>Die With Zero · Owner Dashboard</h1>
+  <div class="meta" id="sub" aria-live="polite">Loading…</div>
+  <div class="err" id="err" role="alert"></div>
+  <div id="main"></div>
+</div>
+<div class="end" id="endBar" hidden><button class="danger" id="endBtn">End Workshop</button></div>
+<dialog id="dlg"><p id="dlgText"></p><div class="btns"><button id="dlgNo">Cancel</button><button class="danger" id="dlgYes">Confirm</button></div></dialog>
+<script>
+const LABEL={lobby:'Forming',awaiting_owner:'Waiting for approval',approved:'Approved',playing:'Playing',completed:'Completed',rejected:'Rejected',revoked:'Revoked',abandoned:'Abandoned',ended:'Ended'};
+const LIVE=['lobby','awaiting_owner','approved','playing'];
+const $=id=>document.getElementById(id);
+const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const time=t=>t?new Date(t).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'}):'';
+let busy=false,last=null;
+
+async function load(){
+  if(busy)return;
+  try{
+    const r=await fetch('/api/overview',{cache:'no-store'});
+    if(!r.ok)throw new Error('Could not load. Please reload the page and log in again.');
+    last=await r.json();$('err').textContent='';draw(last);
+  }catch(e){$('err').textContent=e.message;}
+}
+function roomCard(r){
+  const wait=r.status==='awaiting_owner',live=LIVE.includes(r.status);
+  return `<div class="card${wait?' wait':''}">
+    <div class="top"><span class="name">${esc(r.name)}</span><span class="tag ${r.status}">${LABEL[r.status]||esc(r.status)}</span></div>
+    <div class="meta">Leader: <b>${esc(r.leader)}</b> · Players: <b>${r.players}/${r.capacity}</b>${r.requests?` · ${r.requests} waiting to join`:''}</div>
+    ${r.names.length?`<div class="meta">${r.names.map(esc).join(', ')}</div>`:''}
+    <div class="meta">Created ${time(r.createdAt)}${r.startedAt?` · Started ${time(r.startedAt)}`:''}${r.closedAt?` · Closed ${time(r.closedAt)}`:''}</div>
+    ${wait?`<div class="btns"><button class="ok" data-act="approve" data-id="${r.id}">Approve Room</button><button class="no" data-act="reject" data-id="${r.id}" data-name="${esc(r.name)}">Reject Room</button></div>`:''}
+    ${live&&!wait?`<div class="btns"><button class="no" data-act="revoke" data-id="${r.id}" data-name="${esc(r.name)}">Revoke Room</button></div>`:''}
+  </div>`;
+}
+function draw(d){
+  $('endBar').hidden=!d.workshop;
+  if(!d.workshop){
+    $('sub').textContent='No workshop is open. Students cannot enter.';
+    $('main').innerHTML=`<button class="open" data-act="open">Open Workshop</button>${d.rooms.length?`<h2>Recent rooms</h2>${d.rooms.map(roomCard).join('')}`:''}`;
+    return;
+  }
+  const waiting=d.rooms.filter(r=>r.status==='awaiting_owner'),active=d.rooms.filter(r=>LIVE.includes(r.status)&&r.status!=='awaiting_owner'),closed=d.rooms.filter(r=>!LIVE.includes(r.status));
+  $('sub').textContent=`Workshop open since ${time(d.workshop.openedAt)} · refreshes every 4 s`;
+  $('main').innerHTML=`<div class="stats">
+      <div class="stat"><b>${waiting.length}</b><span>Waiting for approval</span></div>
+      <div class="stat"><b>${d.rooms.filter(r=>LIVE.includes(r.status)).length}</b><span>Active rooms</span></div>
+      <div class="stat"><b>${d.students}</b><span>Students</span></div></div>
+    <h2>Pending approval (${waiting.length})</h2>${waiting.map(roomCard).join('')||'<div class="empty">No rooms waiting.</div>'}
+    <h2>Active rooms (${active.length})</h2>${active.map(roomCard).join('')||'<div class="empty">No active rooms yet.</div>'}
+    ${closed.length?`<h2>Closed rooms</h2>${closed.map(roomCard).join('')}`:''}`;
+}
+async function post(path){
+  busy=true;
+  try{
+    const r=await fetch(path,{method:'POST',headers:{'X-DWZ-Owner':'1'}}),b=r.ok?await r.json():{ok:false,error:'That did not work. Please reload and log in again.'};
+    $('err').textContent=b.ok?'':b.error||'That did not work.';
+  }catch(e){$('err').textContent='No connection. Please try again.';}
+  busy=false;load();
+}
+function confirmBox(text,yes){
+  return new Promise(done=>{$('dlgText').textContent=text;$('dlgYes').textContent=yes;$('dlg').showModal();
+    $('dlgYes').onclick=()=>{$('dlg').close();done(true);};$('dlgNo').onclick=()=>{$('dlg').close();done(false);};});
+}
+document.addEventListener('click',async e=>{
+  const b=e.target.closest('[data-act]');if(!b)return;
+  const {act,id,name}=b.dataset;
+  if(act==='open')return post('/api/workshop/open');
+  if(act==='approve'){b.disabled=true;return post(`/api/rooms/${id}/approve`);}
+  if(act==='reject'&&await confirmBox(`Reject room "${name}"? It cannot be reopened.`,'Reject Room'))return post(`/api/rooms/${id}/reject`);
+  if(act==='revoke'&&await confirmBox(`Revoke room "${name}"? Its game stops immediately and cannot be restarted.`,'Revoke Room'))return post(`/api/rooms/${id}/revoke`);
+});
+$('endBtn').onclick=async()=>{
+  const n=last?last.rooms.filter(r=>LIVE.includes(r.status)).length:0;
+  if(await confirmBox(`End the workshop now? All ${n} active rooms stop immediately and every student is locked out. This cannot be undone.`,'End Workshop'))post('/api/workshop/end');
+};
+load();setInterval(load,4000);
+</script></body></html>

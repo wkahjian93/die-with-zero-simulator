@@ -1,0 +1,9 @@
+# Owner Dashboard: a separate Worker, protected by Cloudflare Access.
+# ACCESS_TEAM_DOMAIN, ACCESS_AUD and OWNER_EMAIL are set as secrets, never stored here.
+name = "dwz-owner"
+main = "src/owner.js"
+compatibility_date = "2026-08-01"
+rules = [{ type = "Text", globs = ["**/*.html"], fallthrough = true }]
+
+[durable_objects]
+bindings = [{ name = "WORKSHOP", class_name = "Workshop", script_name = "dwz-rooms" }]
