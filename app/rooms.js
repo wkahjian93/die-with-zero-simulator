@@ -1,5 +1,6 @@
 // Workshop rooms add-on. build.js adds it when a server address is set; the game file itself is not edited.
 // It covers the game with the room screens, and swaps only the game's save/load so state lives on the server.
+// Every phone in a room draws the real game. Only the phone whose turn it is can change it.
 // The token here only identifies this device. Every permission is decided by the server.
 (() => {
   const API = '__ROOMS_API__';
@@ -9,7 +10,8 @@
 
   let token = null; try { token = localStorage.getItem(STORE); } catch (e) {}
   let me = null, screen = '', msg = '', closed = false, endedNote = false;
-  let role = null, version = 0, dirty = null, sending = false, entering = false, offline = false, board = null, boardVersion = -1;
+  const OPEN_ACTS = new Set(['menu', 'close', 'table', 'soundAll', 'sfx', 'music', 'newgame']);   // work on every phone
+  let role = null, version = 0, dirty = null, sending = false, entering = false, offline = false, clockGap = 0, lastVote = '';
   let ws = null, wsOpen = false, wsTries = 0, pingT = null, pollT = null, retryT = null;
 
   const css = document.createElement('style');
@@ -32,6 +34,8 @@
 @media (prefers-reduced-motion: reduce){#rm .pulse{animation:none}}
 #rmOff{position:fixed;inset:0;z-index:60;background:color-mix(in srgb,var(--ink) 60%,transparent);display:flex;align-items:center;justify-content:center;padding:16px}
 #rmOff[hidden]{display:none}
+body.rm-watch .anim-scrim .skip{display:none}
+#rmTurn{margin-bottom:12px;font-weight:700}
 #rmOff div{background:var(--surface);border-radius:14px;padding:18px;max-width:340px;text-align:center;display:flex;flex-direction:column;gap:6px}`;
   document.head.appendChild(css);
   const box = document.createElement('div');
@@ -49,10 +53,108 @@
   const baseUndo = ACTIONS.undo;
   ACTIONS.undo = (...a) => { if (state && state.phase === 'final') return toast('The game has finished'); baseUndo(...a); };
   ACTIONS.discard = () => {};
+  const baseFinish = ACTIONS.finish;
+  ACTIONS.finish = (...a) => { if (!me || !me.room || !me.room.isLeader) { closeLayer(); return toast('Only the Room Leader can end the game'); } baseFinish(...a); };
   ACTIONS.newgame = () => {
     if (me && me.room && me.room.status === 'completed') { closeLayer(); return act(`/api/rooms/${me.room.id}/leave`); }
     closeLayer(); toast('Only the Game Owner can close a room');
   };
+  // Option B dare: the other players vote on their own phones. The server counts, and the player's phone applies the result.
+  const baseVote = ACTIONS.careerVote;
+  const inDare = () => !!state && !!state.pending && state.pending.k === 'career';
+  const onDare = () => !!me && !!me.room && me.room.seat === state.cur;
+  ACTIONS.careerVote = async res => {
+    const v = me.room.vote;
+    if (!inDare()) return;
+    if (onDare()) { if (v && !v.total) baseVote(res); else toast('The other players vote on your dare'); return; }
+    document.querySelectorAll('[data-act=careerVote]').forEach(el => { el.disabled = true; });
+    try { await api('POST', `/api/rooms/${me.room.id}/vote`, { pass: res === 'pass' }); await refresh(); }
+    catch (e) { if (e.code !== 'session_invalid') { toast(e.message); await refresh(); } }
+  };
+  function applyVote(r) {
+    const text = JSON.stringify(r.vote || null);
+    if (text !== lastVote) { lastVote = text; if (role && state) render(); }
+    if (r.vote && r.vote.result && role === 'control' && inDare() && !busy) { baseVote(r.vote.result); history = []; }
+  }
+  function paintVote() {
+    const v = me.room.vote, mine = onDare(), alone = v && !v.total, voted = v && v.mine != null;
+    document.querySelectorAll('[data-act=careerVote]').forEach(el => { el.disabled = mine ? !alone : !!voted; });
+    const cancel = document.querySelector('[data-act=careerCancel]');
+    if (cancel && v && v.pass + v.fail) cancel.disabled = true;
+    const line = document.querySelector('[data-act=careerVote]'), box = line && line.closest('.row');
+    if (!box || !v || alone) return;
+    const p = document.createElement('p');
+    p.className = 'small'; p.id = 'rmVote';
+    p.textContent = `${mine ? 'The other players vote on your dare. ' : voted ? 'Your vote is in. ' : ''}PASS ${v.pass} · FAIL ${v.fail} · ${v.need} of ${v.total} PASS votes needed`;
+    box.before(p);
+  }
+  const baseRender = render;
+  window.render = () => {
+    baseRender();
+    if (!role || !state) return;
+    paintTurn();
+    if (role !== 'control') document.querySelectorAll('#app [data-act],#bottomBar [data-act],#app input,#app select').forEach(el => { if (!OPEN_ACTS.has(el.dataset.act)) el.disabled = true; });
+    if (inDare()) paintVote();
+  };
+  function paintTurn() {
+    const app = document.getElementById('app');
+    let el = document.getElementById('rmTurn');
+    const cur = state.phase === 'turn' || state.phase === 'risk' ? state.players[state.cur] : null, r = me.room;
+    let text = '';
+    if (state.phase !== 'final') {
+      if (role === 'control') text = !cur ? 'You are the Room Leader. Tap to continue for everyone.' : r.seat === state.cur ? 'Your turn' : `${cur.name} is away. You are playing for them.`;
+      else text = cur ? `${cur.name}'s turn. Your buttons turn on when it's your turn.` : `Waiting for ${r.leader} to continue.`;
+    }
+    if (!SFX.running() && (SFX.prefs.sfx || SFX.prefs.music)) text += ' Tap anywhere for sound.';
+    if (!text) { if (el) el.remove(); return; }
+    if (!el) { el = document.createElement('div'); el.id = 'rmTurn'; el.className = 'banner info'; app.prepend(el); }
+    el.textContent = text;
+  }
+  // Only the phone in control keeps the turn clock; the others get it with each update.
+  const baseHold = holdTimer;
+  window.holdTimer = ms => { if (role === 'control') baseHold(ms); };
+
+  /* ---------- the same sounds and animations on every phone in the room ---------- */
+  const basePlay = SFX.play, baseBurst = burst, baseRoll = rollAnimation, baseDraw = drawAnimation;
+  const sendFx = o => { if (role === 'control' && ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'fx', fx: o })); };
+  const linkSkip = () => { const b = document.querySelector('.anim-scrim .skip'); if (b) b.addEventListener('click', () => sendFx({ k: 'x' })); };
+  // The tap click stays on the phone that tapped, and each phone runs its own time's-up alarm.
+  SFX.play = (n, d) => { basePlay(n, d); if (n !== 'click' && n !== 'alarm') sendFx({ k: 's', n, d }); };
+  window.burst = (kind, label, delay) => { baseBurst(kind, label, delay); sendFx({ k: 'b', a: kind, t: label, d: delay }); };
+  window.rollAnimation = (a, b, done) => { sendFx({ k: 'r', a, b }); baseRoll(a, b, done); linkSkip(); };
+  window.drawAnimation = (kind, done) => { sendFx({ k: 'd', a: kind }); baseDraw(kind, done); linkSkip(); };
+  function playFx(f) {
+    const die = v => Math.min(6, Math.max(1, Math.floor(+v) || 1));
+    if (f.k === 's') basePlay(String(f.n), +f.d || 0);
+    else if (f.k === 'b' && BURST[f.a]) baseBurst(f.a, String(f.t || '').replace(/</g, '').slice(0, 60), +f.d || 0);
+    else if (f.k === 'r' && !busy) baseRoll(die(f.a), die(f.b), () => {});
+    else if (f.k === 'd' && !busy) baseDraw(f.a === 'risk' ? 'risk' : 'dare', () => {});
+    else if (f.k === 'x') { const b = document.querySelector('.anim-scrim .skip'); if (b) b.click(); }
+  }
+  // Music position comes from the room's start time on the server clock, so every phone plays the same bar.
+  async function syncClock() {
+    let best = Infinity;
+    for (let i = 0; i < 3; i++) {
+      const t0 = Date.now();
+      try {
+        const r = await api('GET', '/api/status'), t1 = Date.now();
+        if (t1 - t0 < best && r.now) { best = t1 - t0; clockGap = r.now - (t0 + t1) / 2; }
+      } catch (e) { return; }
+    }
+    alignMusic();
+  }
+  function alignMusic() { if (role && me && me.room && me.room.startedAt) SFX.align(Date.now() + clockGap - me.room.startedAt); }
+  setInterval(alignMusic, 8000);
+  // Phones only allow sound after a tap, so any tap turns it on. Music plays only during a game.
+  const wake = () => { SFX.unlock(); if (!role) SFX.quiet(true); else { alignMusic(); if (state) paintTurn(); } };
+  document.addEventListener('click', wake, true);
+  document.addEventListener('touchend', wake, true);
+  document.addEventListener('click', e => {
+    const b = e.target.closest('[data-act]');
+    if (!b || !role || role === 'control' || OPEN_ACTS.has(b.dataset.act) || b.dataset.act === 'careerVote') return;
+    e.stopPropagation();
+    toast("It's not your turn yet");
+  }, true);
 
   async function flush() {
     if (sending || !dirty || role !== 'control') return;
@@ -63,10 +165,10 @@
       version = r.version;
       setOffline(false);
       if (r.status === 'completed') await refresh();
+      else { setRole(r.controller === me.session.id ? 'control' : 'watch'); applyVote(me.room); }
     } catch (e) {
       if (e.network) { dirty = dirty || text; setOffline(true); clearTimeout(retryT); retryT = setTimeout(flush, 2500); }
-      else if (e.code === 'stale_version') { role = null; await refresh(); }
-      else await refresh();   // revoked, ended or control moved on: the server's answer decides
+      else { role = null; dirty = null; await refresh(); }   // revoked, ended or control moved on: the server's answer decides
     }
     sending = false;
     if (dirty && !offline) flush();
@@ -74,7 +176,24 @@
   function setOffline(on) {
     if (on === offline) return;
     offline = on; off.hidden = !on;
-    if (window.dwzLock) window.dwzLock(on);
+    if (role === 'control' && window.dwzLock) window.dwzLock(on); else SFX.quiet(on);
+  }
+  function setRole(want) {
+    if (want === role) return;
+    const was = role;
+    role = want;
+    document.body.classList.toggle('rm-watch', want === 'watch');
+    if (want === 'watch') history = [];
+    else if (was === 'watch') { try { navigator.vibrate && navigator.vibrate(200); } catch (e) {} toast('Your turn'); }
+    render();
+  }
+  function takeState(m) {
+    if (m.version <= version && role) return;
+    version = m.version; state = m.state; history = []; dirty = null;
+    if (!me || !me.room) return;
+    const want = m.controller === me.session.id ? 'control' : 'watch';
+    if (want === role) render(); else setRole(want);
+    draw();
   }
 
   /* ---------- server ---------- */
@@ -97,8 +216,10 @@
     start();
   }
   function leaveGame() {
-    role = null; dirty = null; version = 0; board = null; boardVersion = -1;
+    role = null; dirty = null; version = 0;
     setOffline(false);
+    SFX.quiet(true);
+    document.body.classList.remove('rm-watch');
     if (state) { state = null; history = []; ui.view = null; render(); }
     box.hidden = false;
   }
@@ -119,7 +240,8 @@
       const m = JSON.parse(e.data);
       if (m.type === 'me') { wsOpen = true; wsTries = 0; apply(m); }
       else if (m.type === 'rooms' && me && !me.room) { me.rooms = m.rooms; draw(); }
-      else if (m.type === 'state') { board = m.state; boardVersion = m.version; if (role === 'view') draw(); }
+      else if (m.type === 'state') takeState(m);
+      else if (m.type === 'fx') { if (role === 'watch') playFx(m.fx); }
       else if (m.type === 'ended') { endedNote = true; signOut(''); }
     };
     ws.onclose = e => {
@@ -142,36 +264,29 @@
     draw();
   }
   async function enterGame(r) {
-    const want = r.isLeader && r.status === 'playing' || (r.isLeader && role === 'control') ? 'control' : r.isLeader ? 'results' : 'view';
-    if (want === 'view' && role === 'view') {
-      if (r.stateVersion > boardVersion) await loadBoard(r);
-      return draw();
-    }
-    if (want === role) return draw();
-    if (entering) return;
+    const want = r.controller === me.session.id ? 'control' : 'watch';
+    if (role && r.stateVersion <= version) { setRole(want); applyVote(r); return draw(); }
+    if (entering || dirty || sending) return;
     entering = true;
     try {
-      const s = await api('GET', `/api/rooms/${r.id}/state`);
+      const s = await api('GET', `/api/rooms/${r.id}/state`), first = !role;
       version = s.version;
-      if (want === 'view') {
-        if (role === 'control' && state) { state = null; history = []; render(); }
-        role = 'view'; board = s.state; boardVersion = s.version;
-      } else {
+      if (s.state) {
+        state = s.state; history = []; ui.view = null;
+        if (want === role) render(); else setRole(want);
+      } else if (want === 'control') {
         history = []; ui.view = null;
-        if (s.state) state = s.state;
-        else { history = []; newGame(cleanNames(r.players.map(p => p.name)), { ...SETTINGS }); }
-        role = want;
-        render();
-        if (!s.state) save();
+        newGame(cleanNames(r.players.map(p => p.name)), { ...SETTINGS });
+        setRole(want);
+        save();
       }
+      if (first && role) { SFX.quiet(false); syncClock(); }
+      if (role) applyVote(r);
     } catch (e) {
       if (!e.network && e.code !== 'session_invalid') role = null;
     }
     entering = false;
     draw();
-  }
-  async function loadBoard(r) {
-    try { const s = await api('GET', `/api/rooms/${r.id}/state`); board = s.state; boardVersion = s.version; } catch (e) {}
   }
 
   /* ---------- screens ---------- */
@@ -219,29 +334,18 @@
       main = waitLine('Waiting for Owner Approval…');
     } else if (r.status === 'approved') {
       main = r.isLeader ? `<div class="banner info">The Owner has approved this room.</div><button class="btn lep block" data-r="start">Start game</button>` : waitLine(`Approved. Waiting for ${r.leader} to start the game…`);
+    } else if (r.status === 'playing') {
+      main = waitLine('Starting the game…');
     }
     return `${head}${note(msg)}${players}${requests}${main}
       ${r.status === 'lobby' || r.status === 'awaiting_owner' ? `<button class="btn ghost block" data-r="leave">Leave room</button>` : ''}`;
   }
-  function pageBoard(r) {
-    const s = board;
-    if (!s) return `<section class="hero"><p class="eyebrow">${esc(r.name)}</p><h1>Starting…</h1></section>${waitLine('The game is about to begin.')}`;
-    const done = s.phase === 'final' || r.status === 'completed';
-    const list = done ? [...s.players].sort((a, b) => b.LEP - a.LEP) : s.players, cur = s.phase === 'turn' || s.phase === 'risk' ? s.players[s.cur] : null;
-    return `<section class="hero"><p class="eyebrow">${esc(r.name)} · ${done ? 'Final results' : `Round ${s.round + 1} of 7`}</p><h1>${done ? 'Game finished' : `Age ${ROUNDS[s.round].age}`}</h1>
-      <p class="muted">${done ? 'Final scores are below.' : cur ? `${esc(cur.name)}'s turn. The game is on ${esc(r.leader)}'s device.` : `The game is on ${esc(r.leader)}'s device.`}</p></section>
-      <div class="card"><div class="tbl-wrap"><table><thead><tr><th>Player</th><th>M</th><th>T</th><th>H</th><th>LEP</th></tr></thead><tbody>
-      ${list.map(p => `<tr><td class="${p.alive ? '' : 'out'}">${esc(p.name)}${p.insured && p.alive ? ' 🛡' : ''}</td><td class="m">${p.M}</td><td class="t">${p.T}</td><td class="h">${p.H}</td><td class="lepc">${p.LEP}</td></tr>`).join('')}
-      </tbody></table></div></div>${done ? `<button class="btn lep block" data-r="leave">Back to rooms</button>` : ''}`;
-  }
-
   function draw() {
-    if (role === 'control' || role === 'results') { box.hidden = true; return; }
+    if (role) { box.hidden = true; return; }
     box.hidden = false;
     let key, html;
     if (closed) { key = 'closed'; html = pageClosed(); }
     else if (!token || !me) { key = 'name'; html = pageName(); }
-    else if (role === 'view') { key = 'board'; html = pageBoard(me.room); }
     else if (me.room) { key = 'room'; html = pageRoom(me.room); }
     else { key = 'home'; html = pageHome(); }
     // Keep typed text: an update to the room list must not redraw the form above it.
@@ -302,6 +406,6 @@
     clearTimeout(start.t);
     if (closed) start.t = setTimeout(start, 5000);
   }
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && token) { refresh(); connect(); } });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && token) { refresh(); connect(); alignMusic(); } });
   start();
 })();

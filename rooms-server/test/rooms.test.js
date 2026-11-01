@@ -139,7 +139,7 @@ describe('access rules', () => {
     const { room, others } = await fullRoom(2);
     expect((await post(`/api/rooms/${room.id}/submit`, others[0].token)).json.code).toBe('not_leader');
     const p = await playing(2);
-    expect((await post(`/api/rooms/${p.room.id}/state`, p.others[0].token, { version: 1, state: { phase: 'intro' } })).json.code).toBe('not_leader');
+    expect((await post(`/api/rooms/${p.room.id}/state`, p.others[0].token, { version: 1, state: { phase: 'intro' } })).json.code).toBe('not_your_turn');
   });
   it('blocks outsiders and bad tokens from a room', async () => {
     const p = await playing(2), out = await student('Out');
@@ -265,6 +265,108 @@ describe('game state and recovery', () => {
   });
 });
 
+describe('each player on their own phone', () => {
+  const save = (p, who, version, state) => post(`/api/rooms/${p.room.id}/state`, who.token, { version, state });
+  const turn = cur => ({ phase: 'turn', cur, players: [] });
+
+  it('gives control to the player on turn, and back to the leader between turns', async () => {
+    const p = await playing(3), [one, two] = p.others;
+    expect((await save(p, p.leader, 1, { phase: 'intro', cur: -1 })).json.controller).toBe(p.leader.id);
+    expect((await save(p, p.leader, 2, turn(0))).json.controller).toBe(p.leader.id);
+    expect((await save(p, p.leader, 3, turn(1))).json.controller).toBe(one.id);
+    expect((await save(p, p.leader, 4, turn(1))).json.code).toBe('not_your_turn');
+    expect((await save(p, two, 4, turn(1))).json.code).toBe('not_your_turn');
+    expect((await save(p, one, 4, { phase: 'risk', cur: 1 })).status).toBe(200);
+    expect((await save(p, one, 5, turn(2))).json.controller).toBe(two.id);
+    expect((await get('/api/me', two.token)).json.room.controller).toBe(two.id);
+    expect((await save(p, two, 6, { phase: 'roundEnd', cur: 2 })).json.controller).toBe(p.leader.id);
+  });
+  it('tells each phone its seat', async () => {
+    const p = await playing(3);
+    expect((await get('/api/me', p.leader.token)).json.room.seat).toBe(0);
+    expect((await get('/api/me', p.others[1].token)).json.room.seat).toBe(2);
+  });
+  it('lets only the leader end the game early', async () => {
+    const p = await playing(2);
+    await save(p, p.leader, 1, turn(1));
+    expect((await save(p, p.others[0], 2, { phase: 'final', players: [] })).json.code).toBe('not_leader');
+  });
+  it('lets the leader cover a player who has gone away, until they return', async () => {
+    const p = await playing(2), [one] = p.others;
+    await save(p, p.leader, 1, turn(1));
+    await runInDurableObject(stub(), s => { s.sql.exec(`UPDATE sessions SET last_seen=0 WHERE id=?`, one.id); });
+    expect((await get('/api/me', p.leader.token)).json.room.controller).toBe(p.leader.id);
+    expect((await save(p, p.leader, 2, turn(1))).status).toBe(200);
+    await get('/api/me', one.token);
+    expect((await get('/api/me', p.leader.token)).json.room.controller).toBe(one.id);
+    expect((await save(p, p.leader, 3, turn(1))).json.code).toBe('not_your_turn');
+  });
+  it('refuses markup in names and game state', async () => {
+    const s = await student('<img src=x>');
+    expect((await get('/api/me', s.token)).json.session.name).not.toContain('<');
+    const p = await playing(2);
+    expect((await save(p, p.leader, 1, { phase: 'intro', note: '<script>' })).json.code).toBe('bad_state');
+  });
+});
+
+describe('Option B dare vote', () => {
+  const save = (p, who, version, state) => post(`/api/rooms/${p.room.id}/state`, who.token, { version, state });
+  const vote = (p, who, pass) => post(`/api/rooms/${p.room.id}/vote`, who.token, { pass });
+  const dare = cur => ({ phase: 'turn', cur, pending: { k: 'career', dare: 3 }, players: [] });
+  const tally = async who => (await get('/api/me', who.token)).json.room.vote;
+
+  it('stops the player on the dare from voting, and passes at 50% of the others', async () => {
+    const p = await playing(5), [a, b, c, d] = p.others;
+    await save(p, p.leader, 1, dare(0));
+    expect((await vote(p, p.leader, true)).json.code).toBe('own_dare');
+    expect(await tally(a)).toMatchObject({ total: 4, need: 2, pass: 0, fail: 0, result: null });
+    await vote(p, a, true);
+    expect((await vote(p, a, true)).json.code).toBe('already_voted');
+    await vote(p, b, false);
+    expect((await tally(c)).result).toBe(null);
+    await vote(p, c, true);
+    expect(await tally(p.leader)).toMatchObject({ pass: 2, fail: 1, result: 'pass' });
+    expect((await tally(d)).mine).toBe(null);
+  });
+  it('fails once 50% PASS can no longer be reached', async () => {
+    const p = await playing(4), [a, b, c] = p.others;
+    await save(p, p.leader, 1, dare(0));
+    await vote(p, a, false);
+    expect((await tally(a)).result).toBe(null);
+    await vote(p, b, false);
+    expect((await tally(c)).result).toBe('fail');
+  });
+  it('cannot be cancelled or undone once votes are in, until the vote is decided', async () => {
+    const p = await playing(4), [a, b] = p.others;
+    await save(p, p.leader, 1, dare(0));
+    await vote(p, a, true);
+    await post(`/api/rooms/${p.room.id}/vote`, b.token, { pass: false });
+    await save(p, p.leader, 2, dare(0));
+    expect((await tally(a)).pass).toBe(1);
+    const q = await playing(5).catch(() => null);
+    if (q) {
+      await save(q, q.leader, 1, dare(0));
+      await vote(q, q.others[0], false);
+      expect((await save(q, q.leader, 2, { phase: 'turn', cur: 0, pending: null, players: [] })).json.code).toBe('vote_open');
+    }
+  });
+  it('starts the count again for a new dare', async () => {
+    const p = await playing(4), [a] = p.others;
+    await save(p, p.leader, 1, dare(0));
+    await save(p, p.leader, 2, { phase: 'turn', cur: 0, pending: null, players: [] });
+    await save(p, p.leader, 3, dare(0));
+    await vote(p, a, true);
+    await save(p, p.leader, 4, { ...dare(0), pending: { k: 'career', dare: 4 } });
+    expect((await tally(a)).pass).toBe(0);
+  });
+  it('lets the player finish alone if nobody else is here', async () => {
+    const p = await playing(2), [a] = p.others;
+    await save(p, p.leader, 1, dare(0));
+    await inDO(i => { i.sql.exec(`UPDATE sessions SET last_seen=0 WHERE id=?`, a.id); });
+    expect((await tally(p.leader)).total).toBe(0);
+  });
+});
+
 describe('disconnects', () => {
   const later = (ms, touch = []) => inDO(async i => {
     i.clockOffset += ms;
@@ -300,7 +402,7 @@ describe('disconnects', () => {
     await later(RECONNECT_MS + 1000, [p.others[0].token, p.others[1].token]);
     const me = (await get('/api/me', p.others[0].token)).json;
     expect(me.room.isLeader).toBe(true);
-    expect((await post(`/api/rooms/${p.room.id}/state`, p.leader.token, { version: 1, state: { phase: 'turn' } })).json.code).toBe('not_leader');
+    expect((await post(`/api/rooms/${p.room.id}/state`, p.leader.token, { version: 1, state: { phase: 'turn' } })).json.code).toBe('not_your_turn');
     expect((await post(`/api/rooms/${p.room.id}/state`, p.others[0].token, { version: 1, state: { phase: 'turn' } })).status).toBe(200);
   });
   it('does not expire an approved game with time alone', async () => {

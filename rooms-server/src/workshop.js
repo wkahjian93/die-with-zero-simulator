@@ -8,6 +8,7 @@ export const RECONNECT_MS = 5 * 60e3;        // seat held after a disconnect
 export const RESULTS_MS = 30 * 60e3;         // final results stay readable, then the room is gone
 export const RETENTION_MS = 30 * 864e5;      // closed rooms are deleted after 30 days
 const SOCKET_STALE_MS = 90e3;                // clients ping every 25 s
+const PRESENT_MS = 90e3;                     // a player with no live link counts as here for this long
 const SWEEP_MS = 30e3;
 const MAX_PENDING = 10;
 const MAX_STATE_BYTES = 256 * 1024;
@@ -32,7 +33,7 @@ const json = (o, status = 200) => new Response(JSON.stringify(o), { status, head
 const toHex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
 const newToken = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const hashToken = async t => toHex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)));
-const cleanText = (v, max) => String(v == null ? '' : v).replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+const cleanText = (v, max) => String(v == null ? '' : v).replace(/[\u0000-\u001f\u007f<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
 
 export class Workshop extends DurableObject {
   constructor(ctx, env) {
@@ -40,6 +41,7 @@ export class Workshop extends DurableObject {
     this.sql = ctx.storage.sql;
     this.clockOffset = 0;   // moved only by tests that run inside this object
     this.hits = new Map();
+    this.lastController = new Map();
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
     ctx.blockConcurrencyWhile(async () => this.migrate());
   }
@@ -57,6 +59,11 @@ export class Workshop extends DurableObject {
         ready INTEGER NOT NULL DEFAULT 0, joined_at INTEGER NOT NULL, PRIMARY KEY(room_id, session_id));
       CREATE INDEX IF NOT EXISTS rooms_status ON rooms(status);
       CREATE INDEX IF NOT EXISTS members_session ON members(session_id);`);
+    const cols = this.rows(`SELECT name FROM pragma_table_info('rooms')`).map(c => c.name);
+    if (!cols.includes('seats')) this.sql.exec(`ALTER TABLE rooms ADD COLUMN seats TEXT`);
+    if (!cols.includes('turn_seat')) this.sql.exec(`ALTER TABLE rooms ADD COLUMN turn_seat INTEGER NOT NULL DEFAULT -1`);
+    if (!cols.includes('voting')) this.sql.exec(`ALTER TABLE rooms ADD COLUMN voting INTEGER NOT NULL DEFAULT 0`);
+    if (!cols.includes('votes')) this.sql.exec(`ALTER TABLE rooms ADD COLUMN votes TEXT`);
   }
 
   now() { return Date.now() + this.clockOffset; }
@@ -93,7 +100,7 @@ export class Workshop extends DurableObject {
   }
 
   async route(method, path, body, token) {
-    if (method === 'GET' && path === '/api/status') return { ok: true, open: !!this.workshop() };
+    if (method === 'GET' && path === '/api/status') return { ok: true, open: !!this.workshop(), now: this.now() };
     if (method === 'POST' && path === '/api/session') return this.createSession(body);
     const s = await this.authorize(token);
     if (method === 'GET' && path === '/api/me') return this.me(s);
@@ -110,6 +117,7 @@ export class Workshop extends DurableObject {
       if (act === 'leave') return this.leaveRoom(s, id);
       if (act === 'start') return this.startGame(s, id);
       if (act === 'state') return this.saveState(s, id, body);
+      if (act === 'vote') return this.castVote(s, id, !!body.pass);
       const d = (act || '').match(/^members\/([0-9a-f-]{36})\/(approve|reject)$/);
       if (d) return this.decideMember(s, id, d[1], d[2] === 'approve');
     }
@@ -155,7 +163,7 @@ export class Workshop extends DurableObject {
     if (!r) throw new ApiError(404, 'room_gone', 'This room is no longer available.');
     return r;
   }
-  members(id, status = 'approved') { return this.rows(`SELECT * FROM members WHERE room_id=? AND status=? ORDER BY joined_at, session_id`, id, status); }
+  members(id, status = 'approved') { return this.rows(`SELECT * FROM members WHERE room_id=? AND status=? ORDER BY joined_at, rowid`, id, status); }
   member(roomId, sid) { return this.first(`SELECT * FROM members WHERE room_id=? AND session_id=?`, roomId, sid); }
   requireLeader(r, s) { if (r.leader_id !== s.id) throw new ApiError(403, 'not_leader', 'Only the Room Leader can do this.'); }
   requireStatus(r, ...allowed) {
@@ -305,28 +313,73 @@ export class Workshop extends DurableObject {
     const r = this.room(id);
     this.requireLeader(r, s);
     this.requireStatus(r, 'approved');
-    const t = this.now();
-    this.sql.exec(`UPDATE rooms SET status='playing', started_at=?, updated_at=?, state=NULL, state_version=0 WHERE id=?`, t, t, id);
+    const t = this.now(), seats = JSON.stringify(this.members(id).map(m => m.session_id));
+    this.sql.exec(`UPDATE rooms SET status='playing', started_at=?, updated_at=?, state=NULL, state_version=0, seats=?, turn_seat=-1 WHERE id=?`, t, t, seats, id);
     this.broadcast(id);
     return { ok: true, room: this.roomView(id, s.id), names: this.members(id).map(m => m.name) };
   }
 
-  /* ---------- game state: only the current leader of a playing room can write ---------- */
+  /* ---------- game state: only the device whose turn it is can write ---------- */
+  present(sid, online) {
+    if (online.has(sid)) return true;
+    const s = this.first(`SELECT last_seen FROM sessions WHERE id=?`, sid);
+    return !!s && s.last_seen > this.now() - PRESENT_MS;
+  }
+  // The player on turn controls the game. The leader runs the screens between turns and covers an absent player.
+  controller(r, online = this.connectedIds()) {
+    if (r.status !== 'playing') return null;
+    const sid = JSON.parse(r.seats || '[]')[r.turn_seat];
+    if (!sid || !r.state) return r.leader_id;
+    const m = this.member(r.id, sid);
+    return m && m.status === 'approved' && this.present(sid, online) ? sid : r.leader_id;
+  }
   saveState(s, id, body) {
     const r = this.room(id);
     this.requireStatus(r, 'playing');
-    this.requireLeader(r, s);
+    if (this.controller(r) !== s.id) throw new ApiError(403, 'not_your_turn', 'It is not your turn.');
     if (!Number.isInteger(body.version) || body.version !== r.state_version + 1) throw new ApiError(409, 'stale_version', 'Out of date.', { version: r.state_version });
     const st = body.state;
     if (!st || typeof st !== 'object' || Array.isArray(st) || typeof st.phase !== 'string') throw new ApiError(400, 'bad_state', 'Bad game state.');
     const text = JSON.stringify(st);
     if (text.length > MAX_STATE_BYTES) throw new ApiError(413, 'too_large', 'That update is too large.');
+    if (text.includes('<')) throw new ApiError(400, 'bad_state', 'Bad game state.');   // every phone draws this state
     const t = this.now(), done = st.phase === 'final';
-    this.sql.exec(`UPDATE rooms SET state=?, state_version=?, updated_at=? WHERE id=?`, text, body.version, t, id);
+    if (done && r.leader_id !== s.id) throw new ApiError(403, 'not_leader', 'Only the Room Leader can end the game.');
+    const seat = (st.phase === 'turn' || st.phase === 'risk') && Number.isInteger(st.cur) ? st.cur : -1;
+    const voting = st.pending && st.pending.k === 'career' ? 1 : 0, wasVoting = r.voting;
+    const before = wasVoting ? JSON.parse(r.state).pending : null, tally = this.voteView(r, s.id);
+    if (wasVoting && !voting && tally && tally.total && tally.pass + tally.fail && !tally.result) throw new ApiError(409, 'vote_open', 'The other players are still voting.');
+    const votes = voting && before && before.dare === st.pending.dare ? r.votes : null;
+    this.sql.exec(`UPDATE rooms SET state=?, state_version=?, updated_at=?, turn_seat=?, voting=?, votes=? WHERE id=?`, text, body.version, t, seat, voting, votes, id);
+    Object.assign(r, { state: text, state_version: body.version, turn_seat: seat, voting, votes });
     if (done) this.closeRoom(r, 'completed');
-    this.pushState(id, s.id, text, body.version);
-    if (done) this.broadcast(id);
-    return { ok: true, version: body.version, status: r.status };
+    const controller = this.controller(r);
+    this.pushState(id, s.id, text, body.version, controller);
+    if (done || voting !== wasVoting) this.broadcast(id);
+    return { ok: true, version: body.version, status: r.status, controller };
+  }
+
+  /* ---------- Option B dare: the other players decide, and at least 50% PASS wins ---------- */
+  voteView(r, sid, online = this.connectedIds()) {
+    if (!r.voting || r.status !== 'playing') return null;
+    const seats = JSON.parse(r.seats || '[]'), on = seats[r.turn_seat], votes = JSON.parse(r.votes || '{}');
+    const voters = seats.filter(id => { const m = this.member(r.id, id); return id !== on && m && m.status === 'approved' && this.present(id, online); });
+    const pass = voters.filter(id => votes[id] === true).length, fail = voters.filter(id => votes[id] === false).length;
+    const total = voters.length, need = Math.ceil(total / 2);
+    return { pass, fail, total, need, result: !total ? null : pass >= need ? 'pass' : fail > total - need ? 'fail' : null, mine: sid in votes ? votes[sid] : null };
+  }
+  castVote(s, id, pass) {
+    const r = this.room(id), seats = JSON.parse(r.seats || '[]');
+    this.requireStatus(r, 'playing');
+    if (s.room_id !== id || !seats.includes(s.id)) throw new ApiError(403, 'not_member', 'You are not in this room.');
+    if (!r.voting) throw new ApiError(409, 'no_vote', 'There is nothing to vote on.');
+    if (seats[r.turn_seat] === s.id) throw new ApiError(403, 'own_dare', 'The other players vote on your dare.');
+    const votes = JSON.parse(r.votes || '{}');
+    if (s.id in votes) throw new ApiError(409, 'already_voted', 'You have already voted.');
+    votes[s.id] = pass;
+    this.sql.exec(`UPDATE rooms SET votes=? WHERE id=?`, JSON.stringify(votes), id);
+    this.broadcast(id);
+    return { ok: true };
   }
 
   getState(s, id) {
@@ -343,6 +396,7 @@ export class Workshop extends DurableObject {
     const member = this.member(id, sid);
     return {
       id: r.id, name: r.name, status: r.status, leader: r.leader_name, isLeader, capacity: MAX_PLAYERS, minPlayers: MIN_PLAYERS,
+      controller: this.controller(r, online), startedAt: r.started_at, seat: JSON.parse(r.seats || '[]').indexOf(sid), vote: this.voteView(r, sid, online),
       myStatus: member ? member.status : null,
       notice: CLOSED_NOTICE[r.status] && r.status !== 'completed' ? CLOSED_NOTICE[r.status] : null,
       stateVersion: r.state_version,
@@ -429,6 +483,7 @@ export class Workshop extends DurableObject {
   async webSocketMessage(ws, message) {
     if (typeof message !== 'string' || message.length > 1024) return;
     let m; try { m = JSON.parse(message); } catch { return; }
+    if (m.type === 'fx') return this.relayEffect(ws, m.fx);
     if (m.type !== 'auth') return;
     try {
       const s = await this.authorize(m.token);
@@ -439,6 +494,20 @@ export class Workshop extends DurableObject {
       if (s.room_id) this.broadcast(s.room_id);
     } catch {
       ws.close(4003, 'not allowed');
+    }
+  }
+  // Sounds and animations: passed straight to the room, never stored.
+  relayEffect(ws, fx) {
+    const a = ws.deserializeAttachment();
+    if (!a || !a.sid || !fx) return;
+    const s = this.first(`SELECT room_id FROM sessions WHERE id=?`, a.sid);
+    const r = s && s.room_id ? this.first(`SELECT * FROM rooms WHERE id=?`, s.room_id) : null;
+    if (!r || this.controller(r) !== a.sid) return;
+    for (const other of this.ctx.getWebSockets()) {
+      const b = other.deserializeAttachment();
+      if (!b || !b.sid || b.sid === a.sid) continue;
+      const t = this.first(`SELECT room_id FROM sessions WHERE id=?`, b.sid);
+      if (t && t.room_id === r.id) this.send(other, { type: 'fx', fx });
     }
   }
   async webSocketClose(ws) { this.socketGone(ws); }
@@ -476,12 +545,12 @@ export class Workshop extends DurableObject {
     }
   }
   broadcastAll(msg) { for (const ws of this.ctx.getWebSockets()) this.send(ws, msg); }
-  pushState(roomId, fromId, text, version) {
+  pushState(roomId, fromId, text, version, controller) {
     for (const ws of this.ctx.getWebSockets()) {
       const a = ws.deserializeAttachment();
       if (!a || !a.sid || a.sid === fromId) continue;
       const s = this.first(`SELECT room_id FROM sessions WHERE id=?`, a.sid);
-      if (s && s.room_id === roomId) this.send(ws, { type: 'state', version, state: JSON.parse(text) });
+      if (s && s.room_id === roomId) this.send(ws, { type: 'state', version, controller, state: JSON.parse(text) });
     }
   }
   send(ws, msg) { try { ws.send(JSON.stringify(msg)); } catch {} }
@@ -517,12 +586,15 @@ export class Workshop extends DurableObject {
           if (away(m) && LIVE.includes(r.status)) { this.removeMember(r, m.session_id, 'Your seat was released because you were away for 5 minutes.'); changed.push(m.session_id); }
         }
       } else {
-        // Roster is locked once approved: only control of the shared game moves on.
+        // Roster is locked once approved: only the leader role moves on.
         const ms = this.members(r.id), lead = ms.find(m => m.session_id === r.leader_id);
         if (lead && away(lead)) {
           const next = ms.find(m => m.session_id !== r.leader_id && !away(m));
           if (next) { this.setLeader(r, next); changed.push(next.session_id); }
         }
+        // The player on turn dropped out or came back: every phone must learn who controls the game now.
+        const c = this.controller(r, online);
+        if (c !== this.lastController.get(r.id) || r.voting) { this.lastController.set(r.id, c); changed.push(c); }
       }
       if (changed.length) this.broadcast(r.id, changed);
     }
