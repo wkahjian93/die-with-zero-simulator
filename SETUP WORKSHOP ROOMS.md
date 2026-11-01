@@ -45,7 +45,6 @@ Claude will ask you before each step:
 
 - Set the Claude backup link to private in its Share menu.
 - Remove the game's code from the public GitHub repository. This can't be undone.
-- Remove the unused email code lock files.
 
 ## On the day
 
