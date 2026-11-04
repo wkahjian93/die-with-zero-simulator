@@ -78,6 +78,8 @@ header{position:sticky;top:env(safe-area-inset-top,0px);z-index:5;background:var
 
 /* tokens */
 .tokens{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+/* On the turn screen M, T, H and LEP stay in view under the header while the player scrolls the actions. */
+.tokens.stick{position:sticky;top:calc(env(safe-area-inset-top,0px) + var(--hdr,57px));z-index:4;background:var(--bg);margin:-6px 0;padding:6px 0;box-shadow:0 8px 8px -8px color-mix(in srgb,var(--ink) 35%,transparent)}
 .tok{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:8px 6px;text-align:center}
 .tok b{display:block;font-family:var(--f-display);font-size:1.35rem;font-weight:700;font-variant-numeric:tabular-nums}
 .tok small{font-size:.62rem;font-weight:700;letter-spacing:.04em;color:var(--muted);white-space:nowrap}
@@ -520,7 +522,7 @@ function applyRisk(p,c){
   if(c==='accident'&&p.alive)log(p,'Risk: Accident Death → '+L.join(', '));}
 
 /* ---------- Rendering ---------- */
-function tokens(p){return`<div class="tokens">
+function tokens(p,stick){return`<div class="tokens${stick?' stick':''}">
   <div class="tok m"><b>${p.M}</b><small>M · MONEY</small></div>
   <div class="tok t"><b>${p.T}</b><small>T · TIME</small></div>
   <div class="tok h"><b>${p.H}</b><small>H · HEALTH</small></div>
@@ -612,7 +614,7 @@ function renderTurn(){const p=P(),r=state.round,R=ROUNDS[r],t=state.turn;
   renderBottom(`<button class="btn lep" data-act="endTurn"${state.pending?' disabled':''}>End turn · Draw risk card</button>`);
   return`<div class="pbanner"><div style="min-width:0"><p class="eyebrow">Round ${r+1} · Age ${R.age}</p><h1>${esc(p.name)}</h1></div>
     ${state.settings.timer?`<button class="timer" id="timer" data-act="pause" aria-label="Pause or resume timer">--:--</button>`:`<span class="timer off">No timer</span>`}</div>
-  ${tokens(p)}
+  ${tokens(p,true)}
   <div class="row small">${p.insured?'<span class="tag ok">Insured this round</span>':'<span class="tag">Not insured</span>'}<span class="tag">Risk deck: ${state.riskDeck.length} cards</span>${p.div?`<span class="tag">Memory dividends so far: +${p.div}</span>`:''}</div>
   ${t.up?`<div class="banner">Time's up. Actions are locked. Draw the risk card.</div>`:''}
   ${pend}
@@ -839,6 +841,9 @@ function paintBackground(){
 /* ---------- Boot ---------- */
 paintBackground();
 renderSoundBtn();
+// The pinned stats sit just under the header, whose height depends on the screen width.
+function setHdr(){document.documentElement.style.setProperty('--hdr',$('header').offsetHeight+'px');}
+setHdr();addEventListener('resize',setHdr);
 window.claude?.hot?.snapshot?.(()=>({state,history}));
 function start(data){if(data&&data.state){state=data.state;history=data.history||[];}render();}
 window.claude?.hot?.ready?window.claude.hot.ready(start):start(window.claude?.hot?.data??{});
