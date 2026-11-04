@@ -25,6 +25,10 @@ const CLOSED_NOTICE = {
   completed: 'This game has finished.'
 };
 
+// The dare being voted on, if any: Option B on the turn, or the Divorce / Breakup dare once it is shown.
+const dareOf = st => st && st.pending && st.pending.k === 'career' ? 'career:' + st.pending.dare
+  : st && st.phase === 'risk' && st.risk && st.risk.wait && st.risk.dareShown ? 'divorce:' + st.risk.dare : null;
+
 export class ApiError extends Error {
   constructor(status, code, message, extra) { super(message); Object.assign(this, { status, code, extra }); }
 }
@@ -346,10 +350,10 @@ export class Workshop extends DurableObject {
     const t = this.now(), done = st.phase === 'final';
     if (done && r.leader_id !== s.id) throw new ApiError(403, 'not_leader', 'Only the Room Leader can end the game.');
     const seat = (st.phase === 'turn' || st.phase === 'risk') && Number.isInteger(st.cur) ? st.cur : -1;
-    const voting = st.pending && st.pending.k === 'career' ? 1 : 0, wasVoting = r.voting;
-    const before = wasVoting ? JSON.parse(r.state).pending : null, tally = this.voteView(r, s.id);
+    const dare = dareOf(st), voting = dare ? 1 : 0, wasVoting = r.voting;
+    const before = wasVoting ? dareOf(JSON.parse(r.state)) : null, tally = this.voteView(r, s.id);
     if (wasVoting && !voting && tally && tally.total && tally.pass + tally.fail && !tally.result) throw new ApiError(409, 'vote_open', 'The other players are still voting.');
-    const votes = voting && before && before.dare === st.pending.dare ? r.votes : null;
+    const votes = voting && before === dare ? r.votes : null;
     this.sql.exec(`UPDATE rooms SET state=?, state_version=?, updated_at=?, turn_seat=?, voting=?, votes=? WHERE id=?`, text, body.version, t, seat, voting, votes, id);
     Object.assign(r, { state: text, state_version: body.version, turn_seat: seat, voting, votes });
     if (done) this.closeRoom(r, 'completed');
@@ -359,7 +363,7 @@ export class Workshop extends DurableObject {
     return { ok: true, version: body.version, status: r.status, controller };
   }
 
-  /* ---------- Option B dare: the other players decide, and at least 50% PASS wins ---------- */
+  /* ---------- Option B and Divorce / Breakup dares: the other players decide, and at least 50% PASS wins ---------- */
   voteView(r, sid, online = this.connectedIds()) {
     if (!r.voting || r.status !== 'playing') return null;
     const seats = JSON.parse(r.seats || '[]'), on = seats[r.turn_seat], votes = JSON.parse(r.votes || '{}');

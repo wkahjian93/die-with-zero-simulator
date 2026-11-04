@@ -359,6 +359,20 @@ describe('Option B dare vote', () => {
     await save(p, p.leader, 4, { ...dare(0), pending: { k: 'career', dare: 4 } });
     expect((await tally(a)).pass).toBe(0);
   });
+  it('lets the other players vote on a Divorce dare, but only after the player chooses to do it', async () => {
+    const p = await playing(3), [a, b] = p.others;
+    const risk = (dareShown, extra = {}) => ({ phase: 'risk', cur: 0, players: [], risk: { card: 'divorce', wait: true, dare: 5, dareShown, lines: [] }, ...extra });
+    await save(p, p.leader, 1, risk(false));
+    expect((await vote(p, a, true)).json.code).toBe('no_vote');
+    await save(p, p.leader, 2, risk(true));
+    expect((await vote(p, p.leader, true)).json.code).toBe('own_dare');
+    await vote(p, a, false);
+    expect((await save(p, p.leader, 3, { phase: 'risk', cur: 0, players: [], risk: { card: 'divorce', wait: false, dare: 5, dareShown: true, lines: [] } })).json.code).toBe('vote_open');
+    await vote(p, b, true);
+    expect(await tally(a)).toMatchObject({ total: 2, need: 1, pass: 1, fail: 1, result: 'pass' });
+    expect((await save(p, p.leader, 3, { phase: 'risk', cur: 0, players: [], risk: { card: 'divorce', wait: false, dare: 5, dareShown: true, lines: [] } })).status).toBe(200);
+    expect(await tally(a)).toBe(null);
+  });
   it('lets the player finish alone if nobody else is here', async () => {
     const p = await playing(2), [a] = p.others;
     await save(p, p.leader, 1, dare(0));
