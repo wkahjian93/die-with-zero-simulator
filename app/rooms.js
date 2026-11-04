@@ -59,29 +59,33 @@ body.rm-watch .anim-scrim .skip{display:none}
     if (me && me.room && me.room.status === 'completed') { closeLayer(); return act(`/api/rooms/${me.room.id}/leave`); }
     closeLayer(); toast('Only the Game Owner can close a room');
   };
-  // Option B dare: the other players vote on their own phones. The server counts, and the player's phone applies the result.
-  const baseVote = ACTIONS.careerVote;
-  const inDare = () => !!state && !!state.pending && state.pending.k === 'career';
+  // Dares (Option B, and Divorce / Breakup once the dare is drawn): the other players vote on their own phones.
+  // The server counts, and the player's phone applies the result.
+  const baseVotes = { careerVote: ACTIONS.careerVote, divorce: ACTIONS.divorce };
+  const dareAct = () => !state ? null : state.pending && state.pending.k === 'career' ? 'careerVote'
+    : state.phase === 'risk' && state.risk && state.risk.wait && state.risk.dareShown ? 'divorce' : null;
+  const inDare = () => !!dareAct();
   const onDare = () => !!me && !!me.room && me.room.seat === state.cur;
-  ACTIONS.careerVote = async res => {
+  for (const k of Object.keys(baseVotes)) ACTIONS[k] = async res => {
+    if (dareAct() !== k) return baseVotes[k](res);   // e.g. skipping the Divorce dare stays the player's own choice
     const v = me.room.vote;
-    if (!inDare()) return;
-    if (onDare()) { if (v && !v.total) baseVote(res); else toast('The other players vote on your dare'); return; }
-    document.querySelectorAll('[data-act=careerVote]').forEach(el => { el.disabled = true; });
+    if (onDare()) { if (v && !v.total) baseVotes[k](res); else toast('The other players vote on your dare'); return; }
+    document.querySelectorAll(`[data-act=${k}]`).forEach(el => { el.disabled = true; });
     try { await api('POST', `/api/rooms/${me.room.id}/vote`, { pass: res === 'pass' }); await refresh(); }
     catch (e) { if (e.code !== 'session_invalid') { toast(e.message); await refresh(); } }
   };
   function applyVote(r) {
     const text = JSON.stringify(r.vote || null);
     if (text !== lastVote) { lastVote = text; if (role && state) render(); }
-    if (r.vote && r.vote.result && role === 'control' && inDare() && !busy) { baseVote(r.vote.result); history = []; }
+    const k = dareAct();
+    if (r.vote && r.vote.result && role === 'control' && k && !busy) { baseVotes[k](r.vote.result); history = []; }
   }
   function paintVote() {
-    const v = me.room.vote, mine = onDare(), alone = v && !v.total, voted = v && v.mine != null;
-    document.querySelectorAll('[data-act=careerVote]').forEach(el => { el.disabled = mine ? !alone : !!voted; });
+    const k = dareAct(), v = me.room.vote, mine = onDare(), alone = v && !v.total, voted = v && v.mine != null;
+    document.querySelectorAll(`[data-act=${k}]`).forEach(el => { el.disabled = mine ? !alone : !!voted; });
     const cancel = document.querySelector('[data-act=careerCancel]');
     if (cancel && v && v.pass + v.fail) cancel.disabled = true;
-    const line = document.querySelector('[data-act=careerVote]'), box = line && line.closest('.row');
+    const line = document.querySelector(`[data-act=${k}]`), box = line && line.closest('.row');
     if (!box || !v || alone) return;
     const p = document.createElement('p');
     p.className = 'small'; p.id = 'rmVote';
@@ -151,7 +155,7 @@ body.rm-watch .anim-scrim .skip{display:none}
   document.addEventListener('touchend', wake, true);
   document.addEventListener('click', e => {
     const b = e.target.closest('[data-act]');
-    if (!b || !role || role === 'control' || OPEN_ACTS.has(b.dataset.act) || b.dataset.act === 'careerVote') return;
+    if (!b || !role || role === 'control' || OPEN_ACTS.has(b.dataset.act) || b.dataset.act === dareAct()) return;
     e.stopPropagation();
     toast("It's not your turn yet");
   }, true);

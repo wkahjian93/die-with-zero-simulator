@@ -556,7 +556,7 @@ function rulesHTML(){return`<details><summary>Quick rules</summary><ul class="sm
   <li>Insurance (2 M) covers this round only. Not available from age 70.</li>
   <li>If H reaches 0 (ageing or illness), the player dies and is out of the game.</li>
   <li>Give legacy while alive: 1 M = 2 LEP. Money left when you die or at 80: 1 M = 1 LEP.</li>
-  <li>Only Dare Yourself is done physically. The group votes and the facilitator taps the result.</li></ul></details>`;}
+  <li>Only Dare Yourself is done physically. The other players vote on the result; at least 50% PASS passes. The player on the dare never votes.</li></ul></details>`;}
 
 function renderIntro(){const R=ROUNDS[state.round];
   const rows=state.intro.map(x=>{const p=state.players[x.id];return`<tr><td>${esc(p.name)}</td><td class="t">${R.T}</td><td class="h">${x.h0} → ${x.h1}${x.died?' · died':''}</td><td class="m">${p.M}</td><td class="lepc">${p.LEP}</td></tr>`;}).join('');

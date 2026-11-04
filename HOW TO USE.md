@@ -140,7 +140,7 @@ The app coaches players using the 9 rules from Bill Perkins' *Die With Zero* (�
 | **Accident Death** | Uninsured: the player dies. Insured with H above 3: H becomes 3, +30 M. Insured with H 3 or less: the player still dies, but gets +30 M. |
 | **Health 0 = death** | If H drops to 0 from ageing or from an illness card, the player dies and is out of the game. Their money passes to the children at 1 M = 1 LEP. If everyone is out, the game goes straight to final results. |
 | **Legacy** | Giving while alive (button): 1 M = **2 LEP**. When a player dies, all their M becomes LEP at **1 : 1**. At age 80, every survivor's leftover M also becomes inheritance at 1 : 1. |
-| Divorce / Breakup | −20 LEP. If the player does the dare and passes: +5 LEP instead. |
+| Divorce / Breakup | −20 LEP. The player chooses to do a dare or skip it. If they do the dare, the other players vote (the player never votes): at least 50% PASS gives +5 LEP instead. |
 | Players who die | They're out, but their LEP (including legacy) counts at the end. This can be switched off in setup. |
 
 ## Test run (29 Oct 2026, phone size 375×812)
