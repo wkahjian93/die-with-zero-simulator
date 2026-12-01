@@ -1,5 +1,5 @@
 // Offline support: keep the game files on the phone so it opens without internet.
-const CACHE = 'dwz-10a31acf6f';
+const CACHE = 'dwz-fb4802f476';
 const SHELL = ['./', 'index.html', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 
 self.addEventListener('install', e => {
