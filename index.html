@@ -228,6 +228,52 @@ main.wrap{position:relative;z-index:1}
 .deck.risk .dcard{background:repeating-linear-gradient(135deg,var(--ink) 0 12px,var(--banana) 12px 24px);border:3px solid var(--t);color:var(--banana)}
 .deck.risk .dcard span{background:var(--t)}
 @media (prefers-reduced-motion: reduce){*{animation:none!important;transition:none!important}}
+/* ===== iPhone feel: depth + motion =====
+   One easing family like iOS: --ease (quick out, soft landing) and --spring (tiny overshoot).
+   Depth = a thin top highlight + layered soft shadows. Game animations (dice, card shuffle/flip, effects, wallpaper) are left as they were.
+   Glass only on the header and the bottom bar. Reduced motion turns it all off (bottom). */
+:root{--ease:cubic-bezier(.32,.72,0,1);--spring:cubic-bezier(.34,1.36,.64,1);
+  --sh1:0 1px 1px rgba(16,40,64,.05),0 2px 6px rgba(16,40,64,.06),0 10px 24px -8px rgba(16,40,64,.16);
+  --sh2:0 2px 4px rgba(16,40,64,.08),0 12px 32px -6px rgba(16,40,64,.24);
+  --hi:inset 0 1px 0 rgba(255,255,255,.8)}
+/* bars: frosted glass */
+header{background:color-mix(in srgb,var(--surface) 78%,transparent);-webkit-backdrop-filter:saturate(180%) blur(18px);backdrop-filter:saturate(180%) blur(18px);border-bottom-color:color-mix(in srgb,var(--line) 80%,transparent);box-shadow:0 6px 18px -12px rgba(16,40,64,.35)}
+.bottom{background:color-mix(in srgb,var(--surface) 74%,transparent);-webkit-backdrop-filter:saturate(180%) blur(22px);backdrop-filter:saturate(180%) blur(22px);border-top:.5px solid color-mix(in srgb,var(--line) 80%,transparent);box-shadow:0 -8px 24px -14px rgba(16,40,64,.35)}
+/* surfaces float */
+.card,details,.bigcard{box-shadow:var(--hi),var(--sh1)}
+.card{border-color:color-mix(in srgb,var(--line) 70%,transparent)}
+.tok,.exp,.timer,.hbtn,.stepper button,.count button{box-shadow:var(--hi),0 1px 2px rgba(16,40,64,.06),0 4px 10px -6px rgba(16,40,64,.18)}
+.tok.lep{box-shadow:inset 0 1px 0 rgba(255,255,255,.6),0 2px 4px rgba(17,17,17,.12),0 8px 16px -8px rgba(17,17,17,.3)}
+.count button[aria-pressed=true]{box-shadow:inset 0 1px 0 rgba(255,255,255,.15),0 4px 10px -4px rgba(17,17,17,.5)}
+.anim-box{box-shadow:var(--hi),var(--sh2)}
+/* buttons: a light top edge so they look pressable; the yellow LEP button is the glossy main action */
+.btn{box-shadow:inset 0 1px 0 rgba(255,255,255,.18),0 1px 2px rgba(17,17,17,.12),0 6px 14px -8px rgba(17,17,17,.45)}
+.btn.ghost{box-shadow:var(--hi),0 1px 2px rgba(16,40,64,.06)}
+.btn.good{background-image:linear-gradient(180deg,rgba(255,255,255,.16),rgba(255,255,255,0));box-shadow:inset 0 1px 0 rgba(255,255,255,.3),0 2px 4px rgba(22,122,63,.25),0 8px 18px -8px rgba(22,122,63,.55)}
+.btn.bad{background-image:linear-gradient(180deg,rgba(255,255,255,.16),rgba(255,255,255,0));box-shadow:inset 0 1px 0 rgba(255,255,255,.3),0 2px 4px rgba(196,38,71,.25),0 8px 18px -8px rgba(196,38,71,.55)}
+.btn.lep{background:radial-gradient(120% 90% at 30% 15%,#FFF07A 0%,var(--banana) 55%,#F2C800 100%);box-shadow:inset 0 1.5px 0 rgba(255,255,255,.7),inset 0 -3px 6px rgba(0,0,0,.08),0 3px 6px rgba(17,17,17,.18),0 12px 24px -8px rgba(17,17,17,.35)}
+.btn:disabled{box-shadow:none}
+/* press feedback: everything tappable sinks a little and springs back */
+.btn,.hbtn,.exp,.stepper button,.count button{transition:transform .35s var(--spring),opacity .2s,box-shadow .25s var(--ease),background-color .2s,color .2s,border-color .2s}
+.btn:active:not(:disabled),.hbtn:active:not(:disabled),.stepper button:active:not(:disabled),.count button:active{transform:scale(.95);transition-duration:.08s}
+.exp:not(:disabled):active{transform:scale(.97);transition-duration:.1s}
+.life i{transition:background-color .35s var(--ease),color .35s var(--ease)}
+/* sheets: the page dims, the sheet springs up from the bottom with a grabber; swipe down closes it */
+.scrim{animation:dwzScrimIn .32s var(--ease)}
+.scrim .sheet{position:relative;animation:dwzSheetIn .5s var(--ease);border-radius:22px 22px 0 0;box-shadow:inset 0 1px 0 rgba(255,255,255,.55),0 -12px 40px rgba(0,0,0,.22);will-change:transform}
+.sheet.can-swipe{padding-top:24px}
+.sheet.can-swipe::before{content:"";position:absolute;top:8px;left:50%;width:38px;height:5px;margin-left:-19px;border-radius:3px;background:color-mix(in srgb,var(--muted) 40%,transparent)}
+.sheet.dragging{animation:none;transition:none}
+.sheet.snap{transition:transform .45s var(--ease)}
+.layer-ghost{pointer-events:none}
+.layer-ghost .scrim{animation:dwzScrimOut .3s var(--ease) forwards}
+.layer-ghost .sheet{animation:dwzSheetOut .32s var(--ease) forwards}
+@keyframes dwzScrimIn{from{background-color:transparent}}
+@keyframes dwzScrimOut{to{background-color:transparent}}
+@keyframes dwzSheetIn{from{transform:translate3d(0,100%,0)}}
+@keyframes dwzSheetOut{to{transform:translate3d(0,105%,0)}}
+@media (min-width:760px){.sheet.can-swipe{padding-top:18px}.sheet.can-swipe::before{display:none}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important}}
 </style>
 
 <div id="bgdeco" aria-hidden="true"></div>
@@ -523,7 +569,10 @@ function render(){
   const f={intro:renderIntro,turn:renderTurn,risk:renderRisk,roundEnd:renderRoundEnd,final:renderFinal}[state.phase];
   app.innerHTML=f();tickTimer();
   // Jump to the top only when the screen changes (new phase, player or round), not on every tap.
-  const view=state.phase+'|'+state.round+'|'+state.cur;if(view!==ui.view){ui.view=view;window.scrollTo({top:0});}}
+  const view=state.phase+'|'+state.round+'|'+state.cur;if(view!==ui.view){ui.view=view;window.scrollTo({top:0});riseIn(app);}}
+/* iPhone feel: a new screen's cards fade and rise in (first 8, 30 ms apart). Only when the screen changes, never on every tap. */
+function reducedMotion(){return !!(window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches);}
+function riseIn(box){if(reducedMotion()||!box.animate)return;[...box.children].slice(0,8).forEach((el,i)=>{try{el.animate([{opacity:0,transform:'translateY(8px)'},{opacity:1,transform:'none'}],{duration:450,delay:i*30,easing:'cubic-bezier(.32,.72,0,1)',fill:'backwards'});}catch(e){}});}
 function renderBottom(html){let b=$('#bottomBar');if(!html){b&&b.remove();return;}
   if(!b){b=document.createElement('div');b.id='bottomBar';b.className='bottom';document.body.appendChild(b);}b.innerHTML=`<div class="in">${html}</div>`;}
 
@@ -797,8 +846,29 @@ function shakeScreen(){
 setInterval(tickTimer,500);
 
 /* ---------- Layers ---------- */
-function closeLayer(){$('#layer').innerHTML='';}
-function sheet(html){$('#layer').innerHTML=`<div class="scrim" data-scrim><div class="sheet" role="dialog">${html}</div></div>`;}
+/* iPhone feel: closing slides the sheet down on a copy, so #layer is empty at once (code that closes one box and opens the next keeps working) */
+function closeLayer(){const L=$('#layer'),sc=L.querySelector('.scrim'),sh=sc&&sc.querySelector('.sheet');
+  if(sh&&!reducedMotion()){const g=document.createElement('div');g.className='layer-ghost';g.setAttribute('aria-hidden','true');
+    const c=sc.cloneNode(true),cs=c.querySelector('.sheet'),cur=sh.style.transform;c.removeAttribute('data-scrim');c.querySelectorAll('[id]').forEach(x=>x.removeAttribute('id'));
+    cs.classList.remove('dragging','snap');cs.style.transform='';g.appendChild(c);document.body.appendChild(g);cs.scrollTop=sh.scrollTop;
+    if(cur){cs.style.animation='none';cs.style.transform=cur;void cs.offsetWidth;cs.style.transition='transform .3s cubic-bezier(.32,.72,0,1)';cs.style.transform='translate3d(0,105%,0)';}
+    setTimeout(()=>g.remove(),360);}
+  L.innerHTML='';}
+function sheet(html){$('#layer').innerHTML=`<div class="scrim" data-scrim><div class="sheet can-swipe" role="dialog">${html}</div></div>`;}
+/* swipe a sheet down to close it (phone width, from the top of the sheet; once something is typed it only stretches) */
+let SW=null;
+document.addEventListener('touchstart',e=>{SW=null;const sh=e.target.closest&&e.target.closest('#layer .sheet.can-swipe');if(!sh||e.touches.length>1||innerWidth>=760)return;
+  if(e.target.closest('input,textarea,select')||sh.scrollTop>0)return;SW={sh,y:e.touches[0].clientY,x:e.touches[0].clientX,t:Date.now(),dy:0,on:false};},{passive:true});
+document.addEventListener('touchmove',e=>{if(!SW)return;const dy=e.touches[0].clientY-SW.y,dx=e.touches[0].clientX-SW.x;
+  if(!SW.on){if(Math.abs(dy)<6&&Math.abs(dx)<6)return;if(dy<=0||Math.abs(dx)>Math.abs(dy)||SW.sh.scrollTop>0){SW=null;return;}SW.on=true;SW.sh.classList.remove('snap');SW.sh.classList.add('dragging');}
+  if(e.cancelable)e.preventDefault();SW.dy=Math.max(0,dy);if(SW.sh.classList.contains('dirty'))SW.dy=Math.pow(SW.dy,.75);
+  SW.sh.style.transform='translate3d(0,'+SW.dy+'px,0)';const sc=SW.sh.parentNode;sc.style.transition='none';sc.style.backgroundColor='rgba(0,0,0,'+(.45*Math.max(.15,1-SW.dy/(SW.sh.offsetHeight||600))).toFixed(3)+')';},{passive:false});
+function sheetSwipeEnd(){if(!SW)return;const s=SW;SW=null;if(!s.on)return;const v=s.dy/Math.max(1,Date.now()-s.t),sh=s.sh,sc=sh.parentNode;sh.classList.remove('dragging');
+  if(!sh.classList.contains('dirty')&&(s.dy>Math.min(140,sh.offsetHeight*.3)||(v>.5&&s.dy>30)))return closeLayer();
+  sc.style.transition='background-color .3s';sc.style.backgroundColor='';sh.classList.add('snap');sh.style.transform='';setTimeout(()=>sh.classList.remove('snap'),460);}
+document.addEventListener('touchend',sheetSwipeEnd);document.addEventListener('touchcancel',sheetSwipeEnd);
+document.addEventListener('input',e=>{const sh=e.target.closest&&e.target.closest('#layer .sheet');if(sh&&/INPUT|TEXTAREA/.test(e.target.tagName)&&e.target.type!=='checkbox'&&e.target.type!=='radio')sh.classList.add('dirty');});
+document.addEventListener('touchstart',()=>{},{passive:true});   // lets iPhone show :active (the press-down look)
 document.addEventListener('click',e=>{if(e.target.matches('[data-scrim]'))closeLayer();});
 document.addEventListener('input',e=>{const m=/^name(\d)$/.exec(e.target.id||'');if(m){(ui.names=ui.names||[])[+m[1]]=e.target.value;}});
 function confirmBox(msg,ok,fn){sheet(`<h2>Are you sure?</h2><p>${esc(msg)}</p><div class="row"><button class="btn bad" id="cfOk">${esc(ok)}</button><button class="btn ghost" data-act="close">Cancel</button></div>`);

@@ -118,6 +118,7 @@ The app coaches players using the 9 rules from Bill Perkins' *Die With Zero* (�
 - A **Skip** link under the dice and card animations jumps straight to the result when time is short.
 - The 4-minute turn timer pauses during these animations, so they don't use up the player's time.
 - After a Divorce card, tap **Draw a Dare Yourself card**, or **Skip the dare · −20 LEP**.
+- It feels like an iPhone app: buttons sink when pressed, each new screen fades in, and the Menu and Scoreboard slide up from the bottom (swipe down to close them).
 
 **Undo** (top right) reverses the last tap. **Menu → Scoreboard** shows everyone's M / T / H / LEP at any time.
 
